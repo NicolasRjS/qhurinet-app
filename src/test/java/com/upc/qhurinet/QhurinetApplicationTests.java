@@ -138,6 +138,13 @@ class QhurinetApplicationTests {
 
     static volatile boolean categoriaAjena;
 
+    // Gemini responde con una parte de razonamiento y el JSON partido en dos partes
+    static volatile boolean iaEnVariasPartes;
+
+    static volatile String ultimoCuerpoIa;
+
+    static volatile String ultimoAgenteRutas;
+
     static volatile boolean tokenFacebookInvalido;
 
     static {
@@ -148,6 +155,7 @@ class QhurinetApplicationTests {
                     "/",
                     exchange -> {
                         String path = exchange.getRequestURI().getPath();
+                        byte[] peticion = exchange.getRequestBody().readAllBytes();
                         String body;
                         int status = 200;
                         if (path.equals("/jwks")) {
@@ -179,7 +187,26 @@ class QhurinetApplicationTests {
                                                     "email",
                                                     "fb@qhurinet.test"));
                         } else if (path.contains("generateContent")) {
+                            ultimoCuerpoIa = new String(peticion, StandardCharsets.UTF_8);
                             status = fallaIa ? 503 : 200;
+                            String json =
+                                    JSON.writeValueAsString(
+                                            Map.of(
+                                                    "categoria",
+                                                    categoriaAjena ? "no existe" : "PET",
+                                                    "confianza",
+                                                    0.95));
+                            List<Map<String, Object>> partes =
+                                    iaEnVariasPartes
+                                            ? List.of(
+                                                    Map.of("text", "Analizando", "thought", true),
+                                                    Map.of("text", json.substring(0, 10)),
+                                                    Map.of(
+                                                            "text",
+                                                            json.substring(10),
+                                                            "thoughtSignature",
+                                                            "firma"))
+                                            : List.of(Map.of("text", json));
                             body =
                                     JSON.writeValueAsString(
                                             Map.of(
@@ -187,22 +214,9 @@ class QhurinetApplicationTests {
                                                     List.of(
                                                             Map.of(
                                                                     "content",
-                                                                    Map.of(
-                                                                            "parts",
-                                                                            List.of(
-                                                                                    Map.of(
-                                                                                            "text",
-                                                                                            JSON
-                                                                                                    .writeValueAsString(
-                                                                                                            Map
-                                                                                                                    .of(
-                                                                                                                            "categoria",
-                                                                                                                            categoriaAjena
-                                                                                ? "no existe"
-                                                                                : "PET",
-                                                                                                                            "confianza",
-                                                                                                                            0.95)))))))));
+                                                                    Map.of("parts", partes)))));
                         } else if (path.contains("/trip/")) {
+                            ultimoAgenteRutas = exchange.getRequestHeaders().getFirst("User-Agent");
                             int cantidad =
                                     path.substring(path.lastIndexOf('/') + 1).split(";").length;
                             List<Map<String, Object>> puntos = new ArrayList<>();
@@ -233,7 +247,6 @@ class QhurinetApplicationTests {
                                                     "routes",
                                                     List.of(Map.of("duration", 300))));
                         }
-                        exchange.getRequestBody().readAllBytes();
                         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                         exchange.getResponseHeaders().add("Content-Type", "application/json");
                         exchange.sendResponseHeaders(status, bytes.length);
@@ -833,6 +846,7 @@ class QhurinetApplicationTests {
                         List.of(puntos.get(0).get("id"), puntos.get(1).get("id")));
         var optimizada = object(request("POST", "/routes/optimize", r, ruta), 200);
         assertEquals(2.5, ((Number) optimizada.get("distanciaTotalKm")).doubleValue());
+        assertEquals("QhuriNet/1.0", ultimoAgenteRutas);
         fallaRuta = true;
         status(503, request("POST", "/routes/optimize", r, ruta));
         fallaRuta = false;
@@ -871,6 +885,24 @@ class QhurinetApplicationTests {
                                         Map.of("descripcion", "Botella PET")),
                                 200)
                         .get("categoriaMaterialId"));
+        // Cuerpo enviado a Gemini: razonamiento minimo y sin temperature (obsoleto en Gemini 3.5)
+        assertTrue(ultimoCuerpoIa.contains("\"thinkingLevel\":\"minimal\""));
+        assertFalse(ultimoCuerpoIa.contains("temperature"));
+        assertTrue(ultimoCuerpoIa.contains("Botella PET"));
+        iaEnVariasPartes = true;
+        assertEquals(
+                "PET",
+                object(
+                                multipart(
+                                        "/materials/classify",
+                                        g,
+                                        null,
+                                        null,
+                                        null,
+                                        Map.of("descripcion", "Botella PET")),
+                                200)
+                        .get("categoriaMaterialNombre"));
+        iaEnVariasPartes = false;
         categoriaAjena = true;
         assertNull(
                 object(

@@ -27,6 +27,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.stream.Collectors;
 
 @Service
 public class CategoriaMaterialServiceImpl implements CategoriaMaterialService {
@@ -106,8 +107,10 @@ public class CategoriaMaterialServiceImpl implements CategoriaMaterialService {
                         "contents",
                         List.of(Map.of("parts", partes)),
                         "generationConfig",
-                        Map.of("responseMimeType", "application/json", "temperature", 0,
-                                // Razonamiento minimo: la clasificacion es simple y responde en ~1 s (lectura maxima 15 s)
+                        // Sin temperature: los modelos Gemini 3.5 la ignoran y Google anuncia error 400 en los siguientes
+                        Map.of("responseMimeType", "application/json",
+                                // Razonamiento minimo (el valor por defecto de gemini-3.5-flash-lite): la clasificacion
+                                // es simple y responde en ~1 s (lectura maxima 15 s). El modelo elegido debe aceptarlo.
                                 "thinkingConfig", Map.of("thinkingLevel", "minimal"),
                                 "responseSchema", esquemaRespuesta(catalogo)));
         Map<?, ?> respuesta =
@@ -123,8 +126,18 @@ public class CategoriaMaterialServiceImpl implements CategoriaMaterialService {
             }
             var candidates = (List<?>) respuesta.get("candidates");
             var content = (Map<?, ?>) ((Map<?, ?>) candidates.getFirst()).get("content");
-            var resultParts = (List<?>) content.get("parts");
-            String texto = (String) ((Map<?, ?>) resultParts.getFirst()).get("text");
+            // El JSON puede llegar repartido en varias partes; las partes de razonamiento (thought) se ignoran
+            String texto =
+                    ((List<?>) content.get("parts"))
+                            .stream()
+                            .map(parte -> (Map<?, ?>) parte)
+                            .filter(parte -> !Boolean.TRUE.equals(parte.get("thought")))
+                            .filter(parte -> parte.get("text") instanceof String)
+                            .map(parte -> (String) parte.get("text"))
+                            .collect(Collectors.joining());
+            if (texto.isBlank()) {
+                throw new IllegalArgumentException("sin texto");
+            }
             var result = new JsonMapper().readTree(texto);
             if (result.get("categoria") == null || result.get("categoria").isNull()) {
                 return new ClasificacionMaterialDTO(null, null, null);

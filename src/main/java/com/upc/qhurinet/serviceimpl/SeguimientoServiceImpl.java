@@ -6,6 +6,7 @@ import com.upc.qhurinet.entities.SolicitudRecoleccion;
 import com.upc.qhurinet.services.SeguimientoService;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -80,18 +81,20 @@ public class SeguimientoServiceImpl implements SeguimientoService {
                         p.longitud,
                         null);
         dto.setFechaActualizacion(LocalDateTime.ofInstant(p.recibida, ZoneId.of("America/Lima")));
+        // toPlainString: OSRM no acepta notacion cientifica (por ejemplo -1.2E+1)
         String coordenadas =
-                p.longitud
+                p.longitud.toPlainString()
                         + ","
-                        + p.latitud
+                        + p.latitud.toPlainString()
                         + ";"
-                        + destino.getLongitud()
+                        + destino.getLongitud().toPlainString()
                         + ","
-                        + destino.getLatitud();
+                        + destino.getLatitud().toPlainString();
         try {
             Map<?, ?> respuesta =
                     cliente.get()
-                            .uri(osrmUrl + "/route/v1/driving/" + coordenadas + "?overview=false")
+                            .uri(osrmUrl.replaceAll("/+$", "") + "/route/v1/driving/" + coordenadas
+                                    + "?overview=false")
                             .retrieve()
                             .body(Map.class);
             if (respuesta != null
@@ -114,7 +117,11 @@ public class SeguimientoServiceImpl implements SeguimientoService {
         SimpleClientHttpRequestFactory f = new SimpleClientHttpRequestFactory();
         f.setConnectTimeout(Duration.ofSeconds(5));
         f.setReadTimeout(Duration.ofSeconds(5));
-        return RestClient.builder().requestFactory(f).build();
+        // El servidor publico de OSRM pide un User-Agent que identifique a la aplicacion
+        return RestClient.builder()
+                .requestFactory(f)
+                .defaultHeader(HttpHeaders.USER_AGENT, "QhuriNet/1.0")
+                .build();
     }
 
     private static class Posicion {

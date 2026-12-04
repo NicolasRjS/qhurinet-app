@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -77,10 +78,12 @@ public class RutaRecoleccionServiceImpl implements RutaRecoleccionService {
         List<PuntoReciclaje> puntos = puntosIds.stream().map(puntoReciclajeService::obtenerPunto).toList();
 
         StringBuilder coordenadas = new StringBuilder();
-        coordenadas.append(optimizarRutaDTO.getLongitudOrigen()).append(',')
-                .append(optimizarRutaDTO.getLatitudOrigen());
+        // toPlainString: OSRM no acepta notacion cientifica (por ejemplo -1.2E+1)
+        coordenadas.append(optimizarRutaDTO.getLongitudOrigen().toPlainString()).append(',')
+                .append(optimizarRutaDTO.getLatitudOrigen().toPlainString());
         for (PuntoReciclaje punto : puntos) {
-            coordenadas.append(';').append(punto.getLongitud()).append(',').append(punto.getLatitud());
+            coordenadas.append(';').append(punto.getLongitud().toPlainString())
+                    .append(',').append(punto.getLatitud().toPlainString());
         }
         String url = rutasOsrmUrl.replaceAll("/+$", "") + "/trip/v1/driving/" + coordenadas
                 + "?source=first&roundtrip=false&destination=any&overview=false";
@@ -144,7 +147,11 @@ public class RutaRecoleccionServiceImpl implements RutaRecoleccionService {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(5));
         requestFactory.setReadTimeout(Duration.ofSeconds(10));
-        return RestClient.builder().requestFactory(requestFactory).build();
+        // El servidor publico de OSRM pide un User-Agent que identifique a la aplicacion
+        return RestClient.builder()
+                .requestFactory(requestFactory)
+                .defaultHeader(HttpHeaders.USER_AGENT, "QhuriNet/1.0")
+                .build();
     }
 
     // La ruta y sus paradas se guardan en una sola transaccion por el cascade de RutaRecoleccion.paradas
